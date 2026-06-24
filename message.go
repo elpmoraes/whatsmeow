@@ -41,6 +41,11 @@ import (
 var pbSerializer = store.SignalProtobufSerializer
 
 func (cli *Client) handleEncryptedMessage(ctx context.Context, node *waBinary.Node) {
+	if cli.shouldFilterIncomingMessage(nil, node) {
+		cli.ackFilteredIncomingMessage(ctx, node)
+		return
+	}
+
 	info, err := cli.parseMessageInfo(node)
 	if err != nil {
 		cli.Log.Warnf("Failed to parse message: %v", err)
@@ -56,16 +61,9 @@ func (cli *Client) handleEncryptedMessage(ctx context.Context, node *waBinary.No
 		if len(info.PushName) > 0 && info.PushName != "-" && (cli.MessengerConfig == nil || info.PushName != "username") {
 			go cli.updatePushName(ctx, info.Sender, info.SenderAlt, info, info.PushName)
 		}
-		if cli.IncomingMessageFilter != nil {
-			decision := cli.IncomingMessageFilter(info, node)
-			if !decision.Process {
-				if decision.Reason == "" {
-					decision.Reason = "filtered"
-				}
-				cli.Log.Debugf("Incoming message %s from %s filtered before decrypt: %s", info.ID, info.Chat, decision.Reason)
-				cli.maybeDeferredAck(ctx, node)()
-				return
-			}
+		if cli.shouldFilterIncomingMessage(info, node) {
+			cli.ackFilteredIncomingMessage(ctx, node)
+			return
 		}
 		if info.Sender.Server == types.NewsletterServer {
 			var cancelled bool
@@ -75,6 +73,38 @@ func (cli *Client) handleEncryptedMessage(ctx context.Context, node *waBinary.No
 			cli.decryptMessages(ctx, info, node)
 		}
 	}
+}
+
+func (cli *Client) shouldFilterIncomingMessage(info *types.MessageInfo, node *waBinary.Node) bool {
+	if cli.IncomingMessageFilter == nil {
+		return false
+	}
+	decision := cli.IncomingMessageFilter(info, node)
+	if decision.Process {
+		return false
+	}
+	if decision.Reason == "" {
+		decision.Reason = "filtered"
+	}
+	messageID := ""
+	source := "<raw>"
+	if info != nil {
+		messageID = string(info.ID)
+		source = info.Chat.String()
+	} else {
+		if id, ok := node.Attrs["id"].(string); ok {
+			messageID = id
+		}
+		if from, ok := node.Attrs["from"]; ok {
+			source = fmt.Sprint(from)
+		}
+	}
+	cli.Log.Debugf("Incoming message %s from %s filtered before decrypt: %s", messageID, source, decision.Reason)
+	return true
+}
+
+func (cli *Client) ackFilteredIncomingMessage(ctx context.Context, node *waBinary.Node) {
+	go cli.sendAck(context.WithoutCancel(ctx), node, 0)
 }
 
 func (cli *Client) parseMessageSource(node *waBinary.Node, requireParticipant bool) (source types.MessageSource, err error) {

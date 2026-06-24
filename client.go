@@ -52,8 +52,9 @@ type IncomingMessageFilterDecision struct {
 	Reason  string
 }
 
-// IncomingMessageFilter can drop incoming message nodes after cheap metadata
-// parsing and before the expensive decrypt/event pipeline.
+// IncomingMessageFilter can drop incoming message nodes before the expensive
+// decrypt/event pipeline. It may be called with info=nil before metadata is
+// fully parsed, allowing applications to make decisions from raw node attrs.
 //
 // Returning Process=false acknowledges the node and prevents decrypting it or
 // dispatching events.Message to application handlers.
@@ -904,20 +905,20 @@ func (cli *Client) sendNodeAndGetData(ctx context.Context, node waBinary.Node) (
 	}
 
 	cli.sendLog.Debugf("%s", node.XMLString())
-	
+
 	// 🔒 FIX: Log quando envia frame (INFO para garantir que apareça)
 	if node.Tag == "iq" {
 		if id, ok := node.Attrs["id"].(string); ok {
 			cli.Log.Infof("sendNodeAndGetData: sending IQ frame, id=%s, xmlns=%s", id, node.Attrs["xmlns"])
 		}
 	}
-	
+
 	err = sock.SendFrame(ctx, payload)
 	if err != nil {
 		cli.Log.Warnf("sendNodeAndGetData: SendFrame failed: %v", err)
 		return nil, err
 	}
-	
+
 	cli.Log.Infof("sendNodeAndGetData: frame sent successfully")
 	return payload, nil
 }
